@@ -119,6 +119,13 @@ environment:
 | `ANTHROPIC_AUTH_TOKEN` | `Authorization` header for the quota API |
 | `ANTHROPIC_BASE_URL` | Derives the monitoring endpoint (`api.z.ai` → `https://api.z.ai/api/monitor/usage/quota/limit`), with `open.bigmodel.cn` as fallback |
 
+### Sessions on another provider
+
+Set `GLM_HUD_NO_USAGE=1` in the statusline environment to drop the Usage line
+and skip every quota request. Meant for sessions that do not run on the GLM
+plan (for example `claude-local`): the plan quota does not measure them. The
+rest of the HUD is unchanged.
+
 ### Debugging
 
 Set `GLM_HUD_DEBUG=1` in the statusline environment to append diagnostics to

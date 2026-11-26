@@ -233,7 +233,10 @@ function seatState(pid: number): { name?: string; listener_pid?: number } | null
   const candidates = [join(dir, `${pid}.session`)];
   // Linux fleet boxes run persistent seats with INTER_SESSION_PPID_OVERRIDE
   // (state keyed to ppid 1, not the claude pid) — fall back to any live state.
-  try {
+  // On macOS seats are keyed to the claude pid: without a state of its own the
+  // session has no seat YET (the watchdog arms it within minutes), and "any
+  // live state" would print another session's name (2026-11-26).
+  if (process.platform !== "darwin") try {
     for (const e of readdirSync(dir)) {
       if (e.endsWith(".session")) candidates.push(join(dir, e));
     }
@@ -325,6 +328,14 @@ function postprocess(out: string, stdin: any): string {
         .replace(/\x1b\[(?:31|32|33)m(\d{1,3}%)/, `${c}$1`)
         .replace(/\x1b\[2m( · [\d.]+[KMGT]?B)/, `${c}$1`);
     }
+    // Handoff threshold (my-claude-setup): from HANDOFF_MB (15) MB of transcript
+    // the size turns red. That is when the session proposes to save a handoff
+    // to /tmp and /clear.
+    try {
+      if (statSync(stdin.transcript_path).size / 1e6 >= Number(process.env.HANDOFF_MB ?? 15)) {
+        lines[ci] = lines[ci].replace(/\x1b\[\d+m( · [\d.]+[KMGT]?B)/, `${CONTEXT_COLORS.red}$1`);
+      }
+    } catch {}
   }
   return lines.join("\n");
 }
@@ -336,9 +347,13 @@ function postprocess(out: string, stdin: any): string {
   let stdin: any;
   try { stdin = JSON.parse(raw); } catch { return; }
 
+  // GLM_HUD_NO_USAGE=1: nessuna riga Usage (sessioni su un altro provider, es.
+  // claude-local: la quota del piano GLM non misura il loro consumo).
+  const noUsage = process.env.GLM_HUD_NO_USAGE === "1";
+
   // Refresh cache in background when expired (non-blocking)
   try {
-    if (!existsSync(CACHE_PATH) || Date.now() - statSync(CACHE_PATH).mtimeMs > CACHE_TTL) {
+    if (!noUsage && (!existsSync(CACHE_PATH) || Date.now() - statSync(CACHE_PATH).mtimeMs > CACHE_TTL)) {
       refreshCacheBackground();
     }
   } catch {}
@@ -346,7 +361,7 @@ function postprocess(out: string, stdin: any): string {
   // If there is no usable cached data (e.g. first render of a session),
   // fetch synchronously so the Usage line shows immediately instead of
   // appearing only after the background refresh lands (~60s later).
-  if (!readCache()) {
+  if (!noUsage && !readCache()) {
     debug("cold start: no usable cache, fetching synchronously");
     const token = process.env.ANTHROPIC_AUTH_TOKEN;
     if (token) {
@@ -368,7 +383,7 @@ function postprocess(out: string, stdin: any): string {
   //   TOKENS_LIMIT (unit=3, number=5) -> 5-hour rolling window, resets in ~hours
   //   TOKENS_LIMIT (unit=6, number=1) -> weekly, resets in ~7 days
   //   TIME_LIMIT   (unit=5, number=1) -> monthly, resets in ~30 days (not displayed)
-  const limits = readCache();
+  const limits = noUsage ? null : readCache();
   if (limits) {
     const fiveHour = limits.find(
       (l: any) => l.type === "TOKENS_LIMIT" && l.unit === 3 && l.number === 5
