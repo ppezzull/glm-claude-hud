@@ -221,6 +221,10 @@ function findClaudePid(): number {
     if (!m) break;
     const ppid = Number(m[1]);
     const cmd = m[2];
+    // `claude --bg-pty-host` e' il processo che esegue un job in background e il
+    // suo seat e' registrato con quel pid: vale come TUI. Senza questo la HUD
+    // della sessione non mostrava il suo seat (maintenance, 2026-11-27).
+    if (/(^|\/)claude( |$)/.test(cmd) && /--bg-pty-host /.test(cmd)) return pid;
     if (/(^|\/)claude( |$)/.test(cmd) && !/mcp|daemon|helper|bg-|attach|npm|node/.test(cmd)) return pid;
     if (ppid <= 1) break;
     pid = ppid;
